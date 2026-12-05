@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 
 import streamDeck from "@elgato/streamdeck";
 
+import { agyGroupKey, agyGroupTag, getAgyGroups } from "./antigravity";
 import { codexIdentity, codexTokenExpiry, refreshCodexTokens, type CodexTokens } from "./codex";
 import { TOKEN_REFRESH_SKEW_MS } from "./config";
 import { fetchProfile, refreshTokens, type TokenResponse } from "./oauth";
@@ -13,12 +14,12 @@ import { fetchProfile, refreshTokens, type TokenResponse } from "./oauth";
  * has been seen to corrupt (e.g. a reboot interrupting a token-refresh write),
  * which loses all accounts and forces a re-login. We back up here on every change
  * and restore at startup if the store comes back empty. Kept strictly local (user
- * profile), never the NAS, since it contains tokens.
+ * profile), since it contains tokens.
  */
 const BACKUP_PATH = join(homedir(), ".claude-streamdeck", "accounts-backup.json");
 
 /** Which service an account belongs to. Absent means "claude" (pre-Codex accounts). */
-export type Provider = "claude" | "codex";
+export type Provider = "claude" | "codex" | "antigravity";
 
 /** A logged-in account persisted in the plugin's global settings. */
 export type StoredAccount = {
@@ -38,10 +39,6 @@ export type StoredAccount = {
 
 export type GlobalSettings = {
 	accounts?: StoredAccount[];
-	/** Milestone 2: shared NAS folder for cross-machine agent aggregation. */
-	nasPath?: string;
-	/** Optional short labels for the Machines tile, keyed by machine (host) name. */
-	machineAliases?: Record<string, string>;
 };
 
 // In-memory cache of the full global settings so rendering/polling doesn't
@@ -116,20 +113,6 @@ export async function getAccount(uuid: string): Promise<StoredAccount | undefine
 	return (await loadAccounts()).find((a) => a.uuid === uuid);
 }
 
-/** The configured shared NAS folder (from the cache; warm it via {@link loadAccounts} first). */
-export function getCachedNasPath(): string | undefined {
-	return cache?.nasPath;
-}
-
-export async function getNasPath(): Promise<string | undefined> {
-	return (await getGlobal()).nasPath;
-}
-
-export async function setNasPath(nasPath: string | undefined): Promise<void> {
-	const global = await getGlobal();
-	await setGlobal({ ...global, nasPath: nasPath || undefined });
-}
-
 /** Persist (insert or replace) an account by uuid. */
 async function upsertAccount(acc: StoredAccount): Promise<void> {
 	const global = await getGlobal();
@@ -148,23 +131,6 @@ export async function setAlias(uuid: string, alias: string): Promise<void> {
 	const global = await getGlobal();
 	const accounts = (global.accounts ?? []).map((a) => (a.uuid === uuid ? { ...a, alias: alias.trim() || undefined } : a));
 	await setGlobal({ ...global, accounts });
-}
-
-/** Machine (host) name → alias for the Machines tile. */
-export function getCachedMachineAliases(): Record<string, string> {
-	return cache?.machineAliases ?? {};
-}
-
-/** Set (or clear) a short alias for a machine on the Machines tile. */
-export async function setMachineAlias(name: string, alias: string): Promise<void> {
-	const global = await getGlobal();
-	const machineAliases = { ...(global.machineAliases ?? {}) };
-	if (alias.trim()) {
-		machineAliases[name] = alias.trim();
-	} else {
-		delete machineAliases[name];
-	}
-	await setGlobal({ ...global, machineAliases });
 }
 
 /** Build a {@link StoredAccount} from a fresh token response, enriching with profile info. */
@@ -217,6 +183,36 @@ export async function accountFromCodexTokens(tokens: CodexTokens): Promise<Store
 	};
 	await upsertAccount(acc);
 	return acc;
+}
+
+/** Antigravity accounts are keyed `agy:<group>`; they have no tokens (agy owns the sign-in). */
+export const AGY_UUID_PREFIX = "agy:";
+
+/**
+ * Add (or refresh) one account per Antigravity model group reported by the local
+ * `agy` CLI. Returns the accounts that now exist.
+ */
+export async function addAntigravityAccounts(): Promise<StoredAccount[]> {
+	const groups = await getAgyGroups();
+	const out: StoredAccount[] = [];
+	for (const group of groups) {
+		const uuid = AGY_UUID_PREFIX + agyGroupKey(group);
+		const existing = await getAccount(uuid);
+		const acc: StoredAccount = {
+			uuid,
+			provider: "antigravity",
+			email: "",
+			label: `AG ${agyGroupTag(group)}`,
+			alias: existing?.alias,
+			plan: group.name,
+			accessToken: "",
+			refreshToken: "",
+			expiresAt: Number.MAX_SAFE_INTEGER,
+		};
+		await upsertAccount(acc);
+		out.push(acc);
+	}
+	return out;
 }
 
 // De-dupe concurrent refreshes for the same account.

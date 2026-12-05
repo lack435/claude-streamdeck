@@ -76,65 +76,9 @@ export function renderPercent(label: string, pct: number, sub?: string, severity
 	return frame(ring({ value: `${pct}%`, label, sub, pct, color: colorForPct(pct, severity) }));
 }
 
-/** A waiting-agents count tile. */
-export function renderCount(label: string, count: number, sub?: string): string {
-	return frame(ring({ value: `${count}`, label, sub, color: count > 0 ? "#58a6ff" : "#30363d", dim: count === 0 }));
-}
-
 /** Placeholder / status tiles. A `valueColor` (e.g. red for auth errors) un-dims the tile so it reads as a warning. */
 export function renderMessage(label: string, value: string, sub?: string, valueColor?: string): string {
 	return frame(ring({ value, label, sub, color: "#30363d", dim: !valueColor, valueColor }));
-}
-
-/** Shortest uppercase prefix of each name that is unique among all names. */
-function uniquePrefixes(names: string[]): Map<string, string> {
-	const out = new Map<string, string>();
-	for (const name of names) {
-		let len = 1;
-		while (len < name.length) {
-			const pfx = name.slice(0, len).toUpperCase();
-			if (names.filter((o) => o.slice(0, len).toUpperCase() === pfx).length === 1) {
-				break;
-			}
-			len++;
-		}
-		out.set(name, name.slice(0, len).toUpperCase());
-	}
-	return out;
-}
-
-/**
- * A tile that lights each reporting machine, bright when it has ≥1 waiting agent and
- * dim when clear, laid out over up to two rows. Each machine's label is its user-set
- * alias if any, else the shortest prefix of its name that's unique among the machines
- * without an alias (a single letter unless two names collide).
- */
-export function renderMachines(machines: { name: string; waiting: number }[], aliases: Record<string, string> = {}): string {
-	if (machines.length === 0) {
-		return renderMessage("MACHINES", "—", "offline");
-	}
-	const prefixes = uniquePrefixes(machines.map((m) => m.name).filter((n) => !aliases[n]));
-	const parts = machines.map((m) => ({
-		label: aliases[m.name] || prefixes.get(m.name) || (m.name[0] ?? "?").toUpperCase(),
-		lit: m.waiting > 0,
-	}));
-
-	// Up to two rows; split the list in half when there are more than two machines.
-	const rows = parts.length <= 2 ? [parts] : [parts.slice(0, Math.ceil(parts.length / 2)), parts.slice(Math.ceil(parts.length / 2))];
-	const widest = Math.max(...rows.map((r) => r.reduce((s, p) => s + p.label.length, 0) + (r.length - 1)));
-	const size = Math.max(16, Math.min(50, Math.floor(150 / Math.max(1, widest))));
-	const ys = rows.length === 1 ? [82] : [60, 106];
-	const spacer = `<tspan fill="#3a4048"> </tspan>`;
-
-	const lines = rows
-		.map((r, i) => {
-			const body = r.map((p) => `<tspan fill="${p.lit ? "#58a6ff" : "#3a4048"}">${escapeXml(p.label)}</tspan>`).join(spacer);
-			return `<text x="${CX}" y="${ys[i]}" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="${size}" font-weight="700">${body}</text>`;
-		})
-		.join("");
-	return frame(
-		`<text x="${CX}" y="16" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="600" letter-spacing="1" fill="#6e7681">MACHINES</text>${lines}`,
-	);
 }
 
 /** One account's line in a combined tile. */

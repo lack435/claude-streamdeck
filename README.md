@@ -1,14 +1,15 @@
 # Claude Code Stream Deck plugin
 
-An Elgato Stream Deck plugin that shows Claude Code state per account, across multiple machines:
+An Elgato Stream Deck plugin that shows AI coding-plan usage per account:
 
 - **Session usage %** — your rolling 5-hour limit (from `/api/oauth/usage`)
 - **Weekly usage %** — your weekly limit
-- **Agents waiting for input** — count of unarchived agents awaiting you *(Milestone 2 — NAS aggregation, in progress)*
 
 Usage is fetched live from Anthropic's OAuth usage API, so it reflects all your machines automatically. Each account logs in once via the plugin (OAuth PKCE); tokens are stored and refreshed by the plugin.
 
-**OpenAI Codex accounts** are supported for the usage metrics too: *Add Codex account* signs into your ChatGPT account (same OAuth client as the Codex CLI, callback on `localhost:1455` — the login finishes automatically, no code to paste) and usage comes from `chatgpt.com/backend-api/wham/usage`. The weekly tile maps to Codex's weekly window and the session tile to its 5-hour window when the plan has one (otherwise it shows "—"). Agents-waiting is Claude-only.
+**OpenAI Codex accounts** are supported for the usage metrics too: *Add Codex account* signs into your ChatGPT account (same OAuth client as the Codex CLI, callback on `localhost:1455` — the login finishes automatically, no code to paste) and usage comes from `chatgpt.com/backend-api/wham/usage`. The weekly tile maps to Codex's weekly window and the session tile to its 5-hour window when the plan has one (otherwise it shows "—").
+
+**Google Antigravity** usage comes from the locally installed `agy` CLI (`agy usage --json`), so sign in with `agy` first — the plugin stores no Antigravity credentials. *Add Antigravity (agy)* adds one account per model group agy reports (e.g. *AG Gemini*, *AG Claude* for Claude/GPT models), each with a weekly and a 5-hour window. It reflects whichever account agy is signed into on the Stream Deck machine.
 
 ## Actions
 
@@ -16,25 +17,8 @@ One action, **Claude Metric** — drop it on any key and configure `{account, me
 
 ## Setup
 
-1. Add a **Claude Metric** key, open its Property Inspector, click **Add Claude account** (or **Add Codex account**), and complete the browser login. Repeat for each account (personal, work).
+1. Add a **Claude Metric** key, open its Property Inspector, click **Add Claude account** (or **Add Codex account** / **Add Antigravity (agy)**), and complete the browser login. Repeat for each account (personal, work).
 2. Pick a **metric** and **account** per key.
-3. For **Agents waiting** across machines, set the **NAS folder** field to a shared path every machine can reach (e.g. a mapped drive `Y:\Claude\Streamdeck`). The plugin's own machine reports itself automatically.
-
-### Reporting agents from other machines
-
-The Stream Deck machine reports itself. Every *other* machine running Claude Code needs the reporter so its waiting agents are counted. The easiest way is the turnkey folder on the shared drive (bundles its own `node.exe`, no install needed):
-
-1. Copy the contents of `reporter/` into `<nas>/reporter/` on the shared drive, plus a standalone `node.exe` (Windows x64) next to `report.mjs`.
-2. On each other machine, double-click **`install-startup.cmd`** from that folder — it starts the reporter now (hidden) and re-runs it at every login.
-
-`report.mjs` defaults its output to the parent folder, so dropped in `<nas>/reporter/` it writes to `<nas>/reports/<hostname>.json` every 30s with no arguments. The plugin sums all machines seen in the last 2 minutes.
-
-For scripted/manual use: `node reporter/report.mjs --out "Y:\Claude\Streamdeck"`. Run as a **login/startup item**, not a session-0 scheduled task — mapped drives like `Y:` only exist in the interactive session (a UNC path `\\NAS\...` works from either).
-
-### "Waiting" definition & tuning
-
-A session counts as *waiting for your input* when it's **unarchived, not running, has ≥1 completed turn** (excludes headless/scheduled runs), and was **active within N minutes** (default 60) — across all accounts. `N` lives in `<nas>/waiting-config.json` (`{"inactiveMinutes": 60}`); the plugin and every reporter re-read it within ~30s, so you can retune the window by editing that one file — no rebuild, no re-running anything.
-
 > Usage %: the plugin polls the usage API every ~3 min per account with exponential backoff on rate limits — keep an eye out if you run multiple plugin instances against the same account.
 
 ## Develop
@@ -56,6 +40,7 @@ The Stream Deck app must be v7.1+ (bundles Node 20). See [docs/spike-findings.md
 - `src/` — TypeScript source (bundled by Rollup)
   - `oauth.ts` / `accounts.ts` — PKCE login + rotation-safe token store
   - `codex.ts` — OpenAI Codex OAuth + token identity (usage fetch lives in `usage.ts`)
+  - `antigravity.ts` — Antigravity usage via the `agy` CLI
   - `usage.ts` — usage API client + poller
   - `render.ts` — SVG key images
   - `actions/metric.ts` — the Claude Metric action

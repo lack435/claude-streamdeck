@@ -2,7 +2,6 @@ import streamDeck, { LogLevel } from "@elgato/streamdeck";
 
 import { loadAccounts, restoreFromBackupIfEmpty } from "./accounts";
 import { MetricAction } from "./actions/metric";
-import { agentPoller } from "./agents";
 import { installGlobalErrorGuards } from "./safety";
 import { poller } from "./usage";
 
@@ -14,9 +13,8 @@ installGlobalErrorGuards();
 
 streamDeck.actions.registerAction(new MetricAction());
 
-// Re-render all visible keys whenever fresh usage or agent counts arrive.
+// Re-render all visible keys whenever fresh usage arrives.
 poller.onUpdate(() => void MetricAction.refreshAll());
-agentPoller.onUpdate(() => void MetricAction.refreshAll());
 
 await streamDeck.connect();
 
@@ -25,4 +23,3 @@ await streamDeck.connect();
 await loadAccounts(true);
 await restoreFromBackupIfEmpty();
 poller.start();
-agentPoller.start();

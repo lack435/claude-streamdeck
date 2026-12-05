@@ -31,8 +31,6 @@
 			<option value="">— choose —</option>
 			<option value="session">Session usage (5h)</option>
 			<option value="weekly">Weekly usage</option>
-			<option value="agents">Agents waiting</option>
-			<option value="machines">Machines waiting</option>
 		</select>
 	</div>
 
@@ -57,6 +55,10 @@
 		<label>&nbsp;</label>
 		<button id="addBtn" type="button">Add Claude account</button>
 		<button id="addCodexBtn" type="button">Add Codex account</button>
+	</div>
+	<div class="row">
+		<label>&nbsp;</label>
+		<button id="addAgyBtn" type="button">Add Antigravity (agy)</button>
 	</div>
 
 	<div id="reauthBox"></div>
@@ -85,16 +87,6 @@
 		<button id="removeBtn" type="button" class="secondary">Remove selected account</button>
 	</div>
 
-	<hr />
-	<div class="section-title">Cross-machine (agents waiting)</div>
-	<div class="row">
-		<label for="nas">NAS folder</label>
-		<input id="nas" type="text" placeholder="\\NAS\share\claude-streamdeck" />
-	</div>
-	<p class="hint">Shared folder every machine can read/write. Applies to all keys. Run the reporter on your other machines (see README).</p>
-
-	<div id="machines"></div>
-
 	<div class="status" id="status"></div>
 
 	<script>
@@ -106,7 +98,7 @@
 		let pendingReauth = false;
 
 		const $ = (id) => document.getElementById(id);
-		const metricEl = $("metric"), accountEl = $("account"), labelEl = $("label"), statusEl = $("status"), nasEl = $("nas");
+		const metricEl = $("metric"), accountEl = $("account"), labelEl = $("label"), statusEl = $("status");
 
 		function setStatus(text, cls) { statusEl.textContent = text || ""; statusEl.className = "status" + (cls ? " " + cls : ""); }
 
@@ -114,8 +106,6 @@
 		function sendToPlugin(payload) { send({ event: "sendToPlugin", context: uuid, action: actionUUID, payload }); }
 		function saveSettings() { send({ event: "setSettings", context: uuid, payload: settings }); }
 		function requestAccounts() { sendToPlugin({ event: "getAccounts" }); }
-		function requestConfig() { sendToPlugin({ event: "getConfig" }); }
-		function requestMachines() { sendToPlugin({ event: "getMachines" }); }
 
 		// eslint-disable-next-line no-unused-vars
 		function connectElgatoStreamDeckSocket(inPort, inUUID, inRegisterEvent, inInfo, inActionInfo) {
@@ -128,8 +118,6 @@
 				send({ event: inRegisterEvent, uuid: inUUID });
 				reflect();
 				requestAccounts();
-				requestConfig();
-				requestMachines();
 			};
 			ws.onmessage = (e) => {
 				const msg = JSON.parse(e.data);
@@ -143,12 +131,6 @@
 				case "getAccounts":
 					populateAccounts(payload.items || []);
 					buildAliases(payload.items || []);
-					break;
-				case "config":
-					if (document.activeElement !== nasEl) nasEl.value = payload.nasPath || "";
-					break;
-				case "getMachines":
-					buildMachines(payload.items || []);
 					break;
 				case "loginStarted":
 					if (payload.provider === "codex") {
@@ -165,6 +147,9 @@
 					setStatus("Browser opened — approve, then paste the code.", "");
 					$("urlFallback").innerHTML = payload.url ? 'Didn’t open? <a href="' + payload.url + '" target="_blank" rel="noreferrer">Open login page</a>' : "";
 					$("finishBtn").disabled = false;
+					break;
+				case "agyResult":
+					setStatus(payload.ok ? "Added " + (payload.labels || []).join(", ") + " from agy." : (payload.message || "agy failed"), payload.ok ? "ok" : "err");
 					break;
 				case "loginResult":
 					$("finishBtn").disabled = false;
@@ -224,7 +209,8 @@
 		function updateReauth() {
 			const box = $("reauthBox");
 			box.innerHTML = "";
-			const accts = effectiveReauthAccounts();
+			// Antigravity sign-in is owned by the agy CLI, so it has nothing to re-authenticate here.
+			const accts = effectiveReauthAccounts().filter((a) => a.provider !== "antigravity");
 			$("reauthHint").classList.toggle("hidden", accts.length === 0);
 			for (const acc of accts) {
 				const row = document.createElement("div");
@@ -298,28 +284,6 @@
 			}
 		}
 
-		function buildMachines(items) {
-			const box = $("machines");
-			box.innerHTML = "";
-			if (!items.length) return;
-			const hr = document.createElement("hr");
-			const title = document.createElement("div");
-			title.className = "section-title"; title.textContent = "Machine labels (agents tile)";
-			box.appendChild(hr); box.appendChild(title);
-			for (const it of items) {
-				const row = document.createElement("div");
-				row.className = "row";
-				const lab = document.createElement("label");
-				lab.textContent = it.name; lab.title = it.name;
-				lab.style.overflow = "hidden"; lab.style.whiteSpace = "nowrap"; lab.style.textOverflow = "ellipsis";
-				const inp = document.createElement("input");
-				inp.type = "text"; inp.maxLength = 4; inp.value = it.alias || ""; inp.placeholder = "auto";
-				inp.addEventListener("change", () => sendToPlugin({ event: "setMachineAlias", name: it.name, alias: inp.value.trim() }));
-				row.appendChild(lab); row.appendChild(inp);
-				box.appendChild(row);
-			}
-		}
-
 		function reflect() {
 			metricEl.value = settings.metric || "";
 			accountEl.value = settings.accountId || "";
@@ -331,10 +295,10 @@
 		metricEl.addEventListener("change", () => { settings.metric = metricEl.value || undefined; saveSettings(); });
 		accountEl.addEventListener("change", () => { settings.accountId = accountEl.value || undefined; saveSettings(); buildPickAccounts(); updateReauth(); });
 		labelEl.addEventListener("input", () => { settings.label = labelEl.value || undefined; saveSettings(); });
-		nasEl.addEventListener("change", () => { sendToPlugin({ event: "setNas", nasPath: nasEl.value.trim() }); setStatus(nasEl.value.trim() ? "Saved NAS folder." : "Cleared NAS folder.", "ok"); });
 
 		$("addBtn").addEventListener("click", () => { pendingReauth = false; setStatus("Opening browser…", ""); sendToPlugin({ event: "beginLogin", provider: "claude", reauth: false }); });
 		$("addCodexBtn").addEventListener("click", () => { pendingReauth = false; setStatus("Opening browser…", ""); sendToPlugin({ event: "beginLogin", provider: "codex", reauth: false }); });
+		$("addAgyBtn").addEventListener("click", () => { setStatus("Reading usage from agy…", ""); sendToPlugin({ event: "addAntigravity" }); });
 		$("finishBtn").addEventListener("click", () => {
 			const code = $("code").value.trim();
 			if (!code) { setStatus("Paste the code first.", "err"); return; }

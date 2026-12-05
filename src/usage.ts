@@ -1,6 +1,7 @@
 import streamDeck from "@elgato/streamdeck";
 
-import { getAccount, getValidAccessToken, loadAccounts } from "./accounts";
+import { AGY_UUID_PREFIX, getAccount, getValidAccessToken, loadAccounts } from "./accounts";
+import { agyGroupKey, agyResetsAt, agyUsedPct, getAgyGroups } from "./antigravity";
 import { API, CODEX_API, USAGE_BACKOFF_MAX_MS, USAGE_BACKOFF_MIN_MS, USAGE_INTERVAL_MS, USAGE_TICK_MS } from "./config";
 
 /** Error carrying HTTP status + optional Retry-After so the poller can back off. */
@@ -35,6 +36,9 @@ type UsageResponse = {
 /** Fetch and normalize usage for a single account, dispatching on its provider. */
 export async function fetchUsage(uuid: string): Promise<UsageSnapshot> {
 	const account = await getAccount(uuid);
+	if (account?.provider === "antigravity") {
+		return fetchAntigravityUsage(uuid);
+	}
 	const token = await getValidAccessToken(uuid);
 	if (account?.provider === "codex") {
 		return fetchCodexUsage(token, account.uuid);
@@ -110,6 +114,24 @@ async function fetchCodexUsage(token: string, chatgptAccountId: string): Promise
 		weeklyPct: Math.round(weekly?.used_percent ?? 0),
 		sessionResetsAt: codexResetsAt(session ?? null),
 		weeklyResetsAt: codexResetsAt(weekly ?? null),
+		fetchedAt: Date.now(),
+	};
+}
+
+/** Usage for one Antigravity model group, read from the local agy CLI. */
+async function fetchAntigravityUsage(uuid: string): Promise<UsageSnapshot> {
+	const key = uuid.slice(AGY_UUID_PREFIX.length);
+	const group = (await getAgyGroups()).find((g) => agyGroupKey(g) === key);
+	if (!group) {
+		throw new Error(`agy no longer reports model group "${key}"`);
+	}
+	const weekly = group.buckets.find((b) => b.window === "weekly");
+	const session = group.buckets.find((b) => b.window === "5h");
+	return {
+		sessionPct: agyUsedPct(session),
+		weeklyPct: agyUsedPct(weekly) ?? 0,
+		sessionResetsAt: agyResetsAt(session),
+		weeklyResetsAt: agyResetsAt(weekly),
 		fetchedAt: Date.now(),
 	};
 }

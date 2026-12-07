@@ -34,7 +34,11 @@ function agyPath(): string {
 
 function runAgyUsage(): Promise<AgyGroup[]> {
 	return new Promise((resolve, reject) => {
-		execFile(agyPath(), ["usage", "--json"], { timeout: 30_000, windowsHide: true, maxBuffer: 1024 * 1024 }, (err, stdout) => {
+		// Every agy start also launches agy's background auto-updater, which opens its own
+		// visible console (windowsHide doesn't reach it): an empty window that steals focus
+		// on each poll. Disable it; agy only honours the string "true" ("1" is ignored).
+		const env = { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: "true" };
+		execFile(agyPath(), ["usage", "--json"], { timeout: 30_000, windowsHide: true, maxBuffer: 1024 * 1024, env }, (err, stdout) => {
 			if (err) {
 				const code = (err as NodeJS.ErrnoException).code;
 				reject(new Error(code === "ENOENT" ? "agy CLI not found" : `agy usage failed: ${err.message}`));
